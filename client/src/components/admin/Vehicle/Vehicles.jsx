@@ -845,14 +845,21 @@ const Vehicles = () => {
                           className="p-2 rounded-full bg-[#FFD249]/30 text-[#202020] hover:bg-[#FFD249]/60 dark:text-[#FFD249]"
                           onClick={() => {
                             // Vendor vehicles live in User.availableVehicles, not Vehicle collection.
-                            // Edit them from Vendors page; update-vehicle only works for Dellcube vehicles.
                             if (veh.ownerType === "Vendor") {
                               if (isVendor) {
-                                navigate("/admin/vendor-vehicles");
-                              } else {
-                                navigate("/admin/vendors");
-                                toast.info("Vendor vehicles must be edited from the Vendors page (open vendor → edit vehicle).");
+                                navigate("/admin/vendor-vehicles", {
+                                  state: { editVehicleId: veh._id },
+                                });
+                                return;
                               }
+                              if (veh.vendor?._id) {
+                                navigate(`/admin/vendors/${veh.vendor._id}`, {
+                                  state: { editVehicleId: veh._id },
+                                });
+                                return;
+                              }
+                              navigate("/admin/vendors");
+                              toast.error("Vendor not found for this vehicle.");
                               return;
                             }
                             navigate("/admin/update-vehicle", {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,9 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import toast from "react-hot-toast";
 
 const VendorVehicles = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editVehicleId = location.state?.editVehicleId;
   const { user } = useSelector((store) => store.auth);
   const [showAddVehicleDialog, setShowAddVehicleDialog] = useState(false);
   const [vehicleForm, setVehicleForm] = useState({
@@ -79,6 +83,18 @@ const VendorVehicles = () => {
     });
     setShowEditVehicleDialog(true);
   };
+
+  useEffect(() => {
+    if (!editVehicleId || !vehiclesData?.vehicles?.length) return;
+
+    const vehicle = vehiclesData.vehicles.find(
+      (v) => String(v._id) === String(editVehicleId)
+    );
+    if (!vehicle) return;
+
+    handleEditVehicle(vehicle);
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [editVehicleId, vehiclesData, navigate, location.pathname]);
 
   const handleUpdateVehicle = async () => {
     if (!selectedVehicle) return;
@@ -421,7 +437,7 @@ const VendorVehicles = () => {
                 <SelectTrigger className="mt-1.5">
                   <SelectValue placeholder="Select vehicle type" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-h-[200px]">
                   {[
                     "14 Feet",
                     "17 Feet",
@@ -679,7 +695,7 @@ const VendorVehicles = () => {
                 <SelectTrigger className="mt-1.5">
                   <SelectValue placeholder="Select vehicle type" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-h-[200px]">
                   {[
                     "14 Feet",
                     "17 Feet",

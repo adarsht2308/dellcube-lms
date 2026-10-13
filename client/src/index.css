@@ -69,3 +69,16 @@
 .ant-drawer-mask {
   background: rgba(0, 0, 0, 0.25) !important;
 }
+
+/* Enable smooth touch scrolling for select dropdowns */
+[data-radix-select-viewport] {
+  -webkit-overflow-scrolling: touch !important;
+  touch-action: pan-y !important;
+  overscroll-behavior: contain !important;
+  scroll-behavior: smooth !important;
+}
+
+/* Ensure scrollable area is properly set */
+[data-radix-select-content] {
+  max-height: 200px !important;
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -62,6 +62,8 @@ const DELLCUBE_COLORS = {
 const VendorDetail = () => {
   const { vendorId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const editVehicleId = location.state?.editVehicleId;
   const [getVendorById] = useGetVendorByIdMutation();
   const [updateVendorVehicle] = useUpdateVendorVehicleMutation();
   const [deleteVendorVehicle] = useDeleteVendorVehicleMutation();
@@ -147,6 +149,18 @@ const VendorDetail = () => {
     });
     setEditVehicleDialog({ open: true, vehicle });
   };
+
+  useEffect(() => {
+    if (!editVehicleId || !vendorData?.availableVehicles?.length) return;
+
+    const vehicle = vendorData.availableVehicles.find(
+      (v) => String(v._id) === String(editVehicleId)
+    );
+    if (!vehicle) return;
+
+    handleEditVehicle(vehicle);
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [editVehicleId, vendorData, navigate, location.pathname]);
 
   const handleUpdateVehicle = async () => {
     if (!vehicleForm.vehicleNumber || !vehicleForm.brand || !vehicleForm.model || !vehicleForm.type) {
