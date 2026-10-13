@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import toast from "react-hot-toast";
 import {
   Upload,
@@ -9,7 +9,11 @@ import {
   FileSpreadsheet,
   Users,
   Building,
-  MapPin,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +34,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -41,12 +52,245 @@ import {
 } from "@/features/api/Customer/customerApi";
 import { getTokenData } from "@/utils/getTokenData";
 
-const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [], onUpdate, customerData }) => {
+const PAGE_SIZE_OPTIONS = ["10", "25", "50", "100"];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sub-components defined OUTSIDE the main component so React never remounts
+// them on state changes (would cause search input to lose focus on every key).
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SearchBar = ({ value, onChange, placeholder }) => (
+  <div className="relative w-full sm:max-w-sm">
+    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
+    <Input
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="pl-8 h-9 text-sm w-full"
+    />
+  </div>
+);
+
+const PaginationBar = ({
+  page,
+  totalPages,
+  pageSize,
+  totalFiltered,
+  totalAll,
+  onPageChange,
+  onPageSizeChange,
+}) => {
+  const from = totalFiltered === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, totalFiltered);
+
+  return (
+    <div className="flex flex-col gap-2 pt-3 border-t border-gray-200 dark:border-gray-700 mt-2">
+      {/* entries info */}
+      <div className="text-xs text-gray-500 dark:text-gray-400 text-center sm:text-left">
+        Showing{" "}
+        <span className="font-semibold text-gray-700 dark:text-gray-200">
+          {from}–{to}
+        </span>{" "}
+        of{" "}
+        <span className="font-semibold text-gray-700 dark:text-gray-200">
+          {totalFiltered}
+        </span>
+        {totalFiltered !== totalAll && (
+          <span className="text-gray-400"> (filtered from {totalAll})</span>
+        )}
+      </div>
+
+      {/* rows picker + nav */}
+      <div className="flex items-center justify-center sm:justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-gray-500 dark:text-gray-400">Rows:</span>
+          <Select
+            value={String(pageSize)}
+            onValueChange={(v) => {
+              onPageSizeChange(Number(v));
+              onPageChange(1);
+            }}
+          >
+            <SelectTrigger className="h-7 w-16 text-xs px-2">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PAGE_SIZE_OPTIONS.map((o) => (
+                <SelectItem key={o} value={o} className="text-xs">
+                  {o}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => onPageChange(1)}
+            disabled={page === 1}
+            title="First page"
+          >
+            <ChevronsLeft className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => onPageChange(page - 1)}
+            disabled={page === 1}
+            title="Previous page"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </Button>
+          <span className="text-xs px-2 py-0.5 rounded bg-[#FFD249]/20 dark:bg-[#FFD249]/10 text-[#202020] dark:text-[#FFD249] font-medium min-w-[52px] text-center">
+            {page} / {totalPages}
+          </span>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => onPageChange(page + 1)}
+            disabled={page === totalPages}
+            title="Next page"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => onPageChange(totalPages)}
+            disabled={page === totalPages}
+            title="Last page"
+          >
+            <ChevronsRight className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// FormFields is kept as a prop-driven component outside too, receiving formData
+// and setFormData as props so it doesn't capture a stale closure.
+const FormFields = ({ activeTab, formData, setFormData }) => (
+  <div className="space-y-4 py-4">
+    <div>
+      <Label htmlFor="siteId">
+        Site ID{" "}
+        {activeTab === "consignees" && <span className="text-red-500">*</span>}
+      </Label>
+      <Input
+        id="siteId"
+        placeholder="e.g., MB5979"
+        value={formData.siteId}
+        onChange={(e) => setFormData((prev) => ({ ...prev, siteId: e.target.value }))}
+        className="mt-1.5"
+      />
+    </div>
+    <div>
+      <Label htmlFor="name">
+        {activeTab === "consignees" ? "Consignee" : "Consignor"} Name{" "}
+        <span className="text-red-500">*</span>
+      </Label>
+      <Input
+        id="name"
+        placeholder="e.g., WNS CENTAURUS"
+        value={formData.name}
+        onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+        className="mt-1.5"
+      />
+    </div>
+    <div>
+      <Label htmlFor="address">Address</Label>
+      <Input
+        id="address"
+        placeholder="e.g., 123 Main Street, City"
+        value={formData.address}
+        onChange={(e) => setFormData((prev) => ({ ...prev, address: e.target.value }))}
+        className="mt-1.5"
+      />
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div>
+        <Label htmlFor="state">State</Label>
+        <Input
+          id="state"
+          placeholder="e.g., MAHARASHTRA"
+          value={formData.state}
+          onChange={(e) =>
+            setFormData((prev) => ({ ...prev, state: e.target.value.toUpperCase() }))
+          }
+          className="mt-1.5"
+        />
+      </div>
+      <div>
+        <Label htmlFor="city">City</Label>
+        <Input
+          id="city"
+          placeholder="e.g., MUMBAI"
+          value={formData.city}
+          onChange={(e) =>
+            setFormData((prev) => ({ ...prev, city: e.target.value.toUpperCase() }))
+          }
+          className="mt-1.5"
+        />
+      </div>
+      <div>
+        <Label htmlFor="postCode">PostCode / Pincode</Label>
+        <Input
+          id="postCode"
+          placeholder="e.g., 400001"
+          value={formData.postCode}
+          onChange={(e) => setFormData((prev) => ({ ...prev, postCode: e.target.value }))}
+          className="mt-1.5"
+        />
+      </div>
+    </div>
+    <div>
+      <Label htmlFor="siteCategory">SITE / WAREHOUSE</Label>
+      <Input
+        id="siteCategory"
+        placeholder="e.g., SITE or WAREHOUSE"
+        value={formData.siteCategory}
+        onChange={(e) =>
+          setFormData((prev) => ({ ...prev, siteCategory: e.target.value.toUpperCase() }))
+        }
+        className="mt-1.5"
+      />
+    </div>
+  </div>
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Main component
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ConsigneeConsignorManager = ({
+  customerId,
+  consignees = [],
+  consignors = [],
+  onUpdate,
+}) => {
   const [activeTab, setActiveTab] = useState("consignees");
+
+  // Search (per tab)
+  const [consigneeSearch, setConsigneeSearch] = useState("");
+  const [consignorSearch, setConsignorSearch] = useState("");
+
+  // Pagination (per tab)
+  const [consigneePage, setConsigneePage] = useState(1);
+  const [consignorPage, setConsignorPage] = useState(1);
+  const [consigneePageSize, setConsigneePageSize] = useState(10);
+  const [consignorPageSize, setConsignorPageSize] = useState(10);
+
+  // Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isBulkUploadModalOpen, setIsBulkUploadModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState(null);
   const [editingIndex, setEditingIndex] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -56,7 +300,8 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
     useBulkUploadConsignorsMutation();
   const [exportConsignees] = useLazyExportConsigneesQuery();
   const [exportConsignors] = useLazyExportConsignorsQuery();
-  const [updateCustomer, { isLoading: isUpdating }] = useUpdateCustomerMutation();
+  const [updateCustomer, { isLoading: isUpdating }] =
+    useUpdateCustomerMutation();
 
   const [formData, setFormData] = useState({
     siteId: "",
@@ -70,7 +315,72 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
 
   const [csvData, setCsvData] = useState([]);
 
-  const handleAddNew = () => {
+  // ── Reversed arrays (newest first) with original index preserved ──────────
+  // Each entry: { item: <raw record>, originalIndex: <index in prop array> }
+  const reversedConsignees = useMemo(
+    () => consignees.map((item, i) => ({ item, originalIndex: i })).reverse(),
+    [consignees]
+  );
+
+  const reversedConsignors = useMemo(
+    () => consignors.map((item, i) => ({ item, originalIndex: i })).reverse(),
+    [consignors]
+  );
+
+  // ── Filtered slices ───────────────────────────────────────────────────────
+  const filteredConsignees = useMemo(() => {
+    const q = consigneeSearch.trim().toLowerCase();
+    if (!q) return reversedConsignees;
+    return reversedConsignees.filter(({ item }) =>
+      (item.siteId || "").toLowerCase().includes(q) ||
+      (item.consignee || "").toLowerCase().includes(q) ||
+      (item.address || "").toLowerCase().includes(q) ||
+      (item.state || "").toLowerCase().includes(q) ||
+      (item.city || "").toLowerCase().includes(q) ||
+      (item.postCode || "").toLowerCase().includes(q) ||
+      (item.siteCategory || "").toLowerCase().includes(q)
+    );
+  }, [reversedConsignees, consigneeSearch]);
+
+  const filteredConsignors = useMemo(() => {
+    const q = consignorSearch.trim().toLowerCase();
+    if (!q) return reversedConsignors;
+    return reversedConsignors.filter(({ item }) =>
+      (item.siteId || "").toLowerCase().includes(q) ||
+      (item.consignor || "").toLowerCase().includes(q) ||
+      (item.address || "").toLowerCase().includes(q) ||
+      (item.state || "").toLowerCase().includes(q) ||
+      (item.city || "").toLowerCase().includes(q) ||
+      (item.postCode || "").toLowerCase().includes(q) ||
+      (item.siteCategory || "").toLowerCase().includes(q)
+    );
+  }, [reversedConsignors, consignorSearch]);
+
+  // ── Clamped page numbers ──────────────────────────────────────────────────
+  const consigneeTotalPages = Math.max(
+    1,
+    Math.ceil(filteredConsignees.length / consigneePageSize)
+  );
+  const consignorTotalPages = Math.max(
+    1,
+    Math.ceil(filteredConsignors.length / consignorPageSize)
+  );
+  const safeCeePage = Math.min(consigneePage, consigneeTotalPages);
+  const safeCeorPage = Math.min(consignorPage, consignorTotalPages);
+
+  // ── Paginated slices ──────────────────────────────────────────────────────
+  const pagedConsignees = useMemo(() => {
+    const start = (safeCeePage - 1) * consigneePageSize;
+    return filteredConsignees.slice(start, start + consigneePageSize);
+  }, [filteredConsignees, safeCeePage, consigneePageSize]);
+
+  const pagedConsignors = useMemo(() => {
+    const start = (safeCeorPage - 1) * consignorPageSize;
+    return filteredConsignors.slice(start, start + consignorPageSize);
+  }, [filteredConsignors, safeCeorPage, consignorPageSize]);
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  const resetForm = () =>
     setFormData({
       siteId: "",
       name: "",
@@ -80,62 +390,46 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
       postCode: "",
       siteCategory: "",
     });
+
+  const getBasePayload = () => {
+    const { companyId, branchId } = getTokenData();
+    return {
+      customerId,
+      ...(companyId && { company: companyId }),
+      ...(branchId && { branch: branchId }),
+    };
+  };
+
+  // ── CRUD ──────────────────────────────────────────────────────────────────
+  const handleAddNew = () => {
+    resetForm();
     setIsAddModalOpen(true);
   };
 
-  const handleEdit = (item, index) => {
-    if (activeTab === "consignees") {
-      setFormData({
-        siteId: item.siteId || "",
-        name: item.consignee || "",
-        address: item.address || "",
-        state: item.state || "",
-        city: item.city || "",
-        postCode: item.postCode || "",
-        siteCategory: item.siteCategory || "",
-      });
-    } else {
-      setFormData({
-        siteId: item.siteId || "",
-        name: item.consignor || "",
-        address: item.address || "",
-        state: item.state || "",
-        city: item.city || "",
-        postCode: item.postCode || "",
-        siteCategory: item.siteCategory || "",
-      });
-    }
-    setEditingItem(item);
-    setEditingIndex(index);
+  const handleEdit = (item, originalIndex) => {
+    setFormData({
+      siteId: item.siteId || "",
+      name: activeTab === "consignees" ? (item.consignee || "") : (item.consignor || ""),
+      address: item.address || "",
+      state: item.state || "",
+      city: item.city || "",
+      postCode: item.postCode || "",
+      siteCategory: item.siteCategory || "",
+    });
+    setEditingIndex(originalIndex);
     setIsEditModalOpen(true);
   };
 
-  const handleDelete = async (index) => {
+  const handleDelete = async (originalIndex) => {
     try {
-      // Get companyId and branchId from token
-      const { companyId: tokenCompanyId, branchId: tokenBranchId } = getTokenData();
-      
-      // Build payload with only valid values
-      const basePayload = {
-        customerId,
-        ...(tokenCompanyId && { company: tokenCompanyId }),
-        ...(tokenBranchId && { branch: tokenBranchId }),
-      };
-      
       if (activeTab === "consignees") {
-        const updated = consignees.filter((_, i) => i !== index);
-        await updateCustomer({
-          ...basePayload,
-          consignees: updated,
-        }).unwrap();
+        const updated = consignees.filter((_, i) => i !== originalIndex);
+        await updateCustomer({ ...getBasePayload(), consignees: updated }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignee removed successfully");
       } else {
-        const updated = consignors.filter((_, i) => i !== index);
-        await updateCustomer({
-          ...basePayload,
-          consignors: updated,
-        }).unwrap();
+        const updated = consignors.filter((_, i) => i !== originalIndex);
+        await updateCustomer({ ...getBasePayload(), consignors: updated }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignor removed successfully");
       }
@@ -147,36 +441,23 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
 
   const handleSaveAdd = async () => {
     try {
-      // Get companyId and branchId from token
-      const { companyId: tokenCompanyId, branchId: tokenBranchId } = getTokenData();
-      
-      // Build payload with only valid values
-      const basePayload = {
-        customerId,
-        ...(tokenCompanyId && { company: tokenCompanyId }),
-        ...(tokenBranchId && { branch: tokenBranchId }),
-      };
-      
       if (activeTab === "consignees") {
         if (!formData.siteId || !formData.name) {
           toast.error("Site ID and Consignee name are required");
           return;
         }
-        const updated = [
-          ...consignees,
-          {
-            siteId: formData.siteId,
-            consignee: formData.name,
-            address: formData.address,
-            state: (formData.state || "").toUpperCase(),
-            city: (formData.city || "").toUpperCase(),
-            postCode: formData.postCode || "",
-            siteCategory: (formData.siteCategory || "").toUpperCase(),
-          },
-        ];
+        const newEntry = {
+          siteId: formData.siteId,
+          consignee: formData.name,
+          address: formData.address,
+          state: (formData.state || "").toUpperCase(),
+          city: (formData.city || "").toUpperCase(),
+          postCode: formData.postCode || "",
+          siteCategory: (formData.siteCategory || "").toUpperCase(),
+        };
         await updateCustomer({
-          ...basePayload,
-          consignees: updated,
+          ...getBasePayload(),
+          consignees: [...consignees, newEntry],
         }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignee added successfully");
@@ -185,35 +466,24 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
           toast.error("Consignor name is required");
           return;
         }
-        const updated = [
-          ...consignors,
-          {
-            siteId: formData.siteId,
-            consignor: formData.name,
-            address: formData.address,
-            state: (formData.state || "").toUpperCase(),
-            city: (formData.city || "").toUpperCase(),
-            postCode: formData.postCode || "",
-            siteCategory: (formData.siteCategory || "").toUpperCase(),
-          },
-        ];
+        const newEntry = {
+          siteId: formData.siteId,
+          consignor: formData.name,
+          address: formData.address,
+          state: (formData.state || "").toUpperCase(),
+          city: (formData.city || "").toUpperCase(),
+          postCode: formData.postCode || "",
+          siteCategory: (formData.siteCategory || "").toUpperCase(),
+        };
         await updateCustomer({
-          ...basePayload,
-          consignors: updated,
+          ...getBasePayload(),
+          consignors: [...consignors, newEntry],
         }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignor added successfully");
       }
       setIsAddModalOpen(false);
-      setFormData({
-        siteId: "",
-        name: "",
-        address: "",
-        state: "",
-        city: "",
-        postCode: "",
-        siteCategory: "",
-      });
+      resetForm();
     } catch (error) {
       toast.error(error?.data?.message || "Failed to add entry");
       console.error(error);
@@ -222,16 +492,6 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
 
   const handleSaveEdit = async () => {
     try {
-      // Get companyId and branchId from token
-      const { companyId: tokenCompanyId, branchId: tokenBranchId } = getTokenData();
-      
-      // Build payload with only valid values
-      const basePayload = {
-        customerId,
-        ...(tokenCompanyId && { company: tokenCompanyId }),
-        ...(tokenBranchId && { branch: tokenBranchId }),
-      };
-      
       if (activeTab === "consignees") {
         if (!formData.siteId || !formData.name) {
           toast.error("Site ID and Consignee name are required");
@@ -247,10 +507,7 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
           postCode: formData.postCode || "",
           siteCategory: (formData.siteCategory || "").toUpperCase(),
         };
-        await updateCustomer({
-          ...basePayload,
-          consignees: updated,
-        }).unwrap();
+        await updateCustomer({ ...getBasePayload(), consignees: updated }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignee updated successfully");
       } else {
@@ -268,32 +525,20 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
           postCode: formData.postCode || "",
           siteCategory: (formData.siteCategory || "").toUpperCase(),
         };
-        await updateCustomer({
-          ...basePayload,
-          consignors: updated,
-        }).unwrap();
+        await updateCustomer({ ...getBasePayload(), consignors: updated }).unwrap();
         onUpdate({ refetch: true });
         toast.success("Consignor updated successfully");
       }
       setIsEditModalOpen(false);
-      setEditingItem(null);
       setEditingIndex(null);
-      setFormData({
-        siteId: "",
-        name: "",
-        address: "",
-        state: "",
-        city: "",
-        postCode: "",
-        siteCategory: "",
-      });
+      resetForm();
     } catch (error) {
       toast.error(error?.data?.message || "Failed to update entry");
       console.error(error);
     }
   };
 
-      const handleExport = async () => {
+  const handleExport = async () => {
     try {
       let data;
       if (activeTab === "consignees") {
@@ -303,43 +548,23 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
         const response = await exportConsignors(customerId);
         data = response.data?.consignors || [];
       }
-
       if (!data || data.length === 0) {
         toast.error("No data to export");
         return;
       }
-
-      // Create CSV content
-      const headers = [
-        "Site ID",
-        "Name",
-        "Address",
-        "State",
-        "City",
-        "PostCode",
-        "Site / Warehouse",
-      ];
+      const headers = ["Site ID", "Name", "Address", "State", "City", "PostCode", "Site / Warehouse"];
       const csvContent = [
         headers.join(","),
         ...data.map((item) => {
           const name = activeTab === "consignees" ? item.consignee : item.consignor;
-          return `"${item.siteId || ""}","${name || ""}","${
-            item.address || ""
-          }","${item.state || ""}","${item.city || ""}","${
-            item.postCode || ""
-          }","${item.siteCategory || ""}"`;
+          return `"${item.siteId || ""}","${name || ""}","${item.address || ""}","${item.state || ""}","${item.city || ""}","${item.postCode || ""}","${item.siteCategory || ""}"`;
         }),
       ].join("\n");
-
-      // Download CSV
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const link = document.createElement("a");
       const url = URL.createObjectURL(blob);
       link.setAttribute("href", url);
-      link.setAttribute(
-        "download",
-        `${activeTab}_${new Date().toISOString().split("T")[0]}.csv`
-      );
+      link.setAttribute("download", `${activeTab}_${new Date().toISOString().split("T")[0]}.csv`);
       link.style.visibility = "hidden";
       document.body.appendChild(link);
       link.click();
@@ -354,45 +579,29 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const text = event.target.result;
         const rows = text.split("\n").filter((row) => row.trim());
-        const headers = rows[0].split(",").map((h) => h.trim().replace(/"/g, ""));
-        
         const parsedData = rows.slice(1).map((row) => {
           const values = [];
           let currentValue = "";
           let insideQuotes = false;
-
           for (let i = 0; i < row.length; i++) {
             const char = row[i];
-            if (char === '"') {
-              insideQuotes = !insideQuotes;
-            } else if (char === "," && !insideQuotes) {
-              values.push(currentValue.trim());
-              currentValue = "";
-            } else {
-              currentValue += char;
-            }
+            if (char === '"') { insideQuotes = !insideQuotes; }
+            else if (char === "," && !insideQuotes) { values.push(currentValue.trim()); currentValue = ""; }
+            else { currentValue += char; }
           }
           values.push(currentValue.trim());
-
           const get = (idx) => (values[idx] || "").trim();
-
           return {
-            siteId: get(0),
-            name: get(1),
-            address: get(2),
-            state: get(3).toUpperCase(),
-            city: get(4).toUpperCase(),
-            postCode: get(5),
-            siteCategory: get(6).toUpperCase(),
+            siteId: get(0), name: get(1), address: get(2),
+            state: get(3).toUpperCase(), city: get(4).toUpperCase(),
+            postCode: get(5), siteCategory: get(6).toUpperCase(),
           };
-        }).filter((item) => item.name); // Filter out empty rows
-
+        }).filter((item) => item.name);
         setCsvData(parsedData);
         setIsBulkUploadModalOpen(true);
       } catch (error) {
@@ -404,50 +613,30 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
   };
 
   const handleBulkUpload = async () => {
-    if (csvData.length === 0) {
-      toast.error("No data to upload");
-      return;
-    }
-
+    if (csvData.length === 0) { toast.error("No data to upload"); return; }
     try {
       if (activeTab === "consignees") {
         const payload = csvData.map((item) => ({
-          siteId: item.siteId,
-          consignee: item.name,
-          address: item.address,
-          state: (item.state || "").toUpperCase(),
-          city: (item.city || "").toUpperCase(),
-          postCode: item.postCode || "",
-          siteCategory: (item.siteCategory || "").toUpperCase(),
+          siteId: item.siteId, consignee: item.name, address: item.address,
+          state: (item.state || "").toUpperCase(), city: (item.city || "").toUpperCase(),
+          postCode: item.postCode || "", siteCategory: (item.siteCategory || "").toUpperCase(),
         }));
-        const response = await bulkUploadConsignees({
-          customerId,
-          consignees: payload,
-        }).unwrap();
+        const response = await bulkUploadConsignees({ customerId, consignees: payload }).unwrap();
         toast.success(response.message || "Bulk upload successful");
         onUpdate({ refetch: true });
       } else {
         const payload = csvData.map((item) => ({
-          siteId: item.siteId,
-          consignor: item.name,
-          address: item.address,
-          state: (item.state || "").toUpperCase(),
-          city: (item.city || "").toUpperCase(),
-          postCode: item.postCode || "",
-          siteCategory: (item.siteCategory || "").toUpperCase(),
+          siteId: item.siteId, consignor: item.name, address: item.address,
+          state: (item.state || "").toUpperCase(), city: (item.city || "").toUpperCase(),
+          postCode: item.postCode || "", siteCategory: (item.siteCategory || "").toUpperCase(),
         }));
-        const response = await bulkUploadConsignors({
-          customerId,
-          consignors: payload,
-        }).unwrap();
+        const response = await bulkUploadConsignors({ customerId, consignors: payload }).unwrap();
         toast.success(response.message || "Bulk upload successful");
         onUpdate({ refetch: true });
       }
       setIsBulkUploadModalOpen(false);
       setCsvData([]);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (error) {
       toast.error(error?.data?.message || "Failed to upload data");
       console.error(error);
@@ -460,11 +649,9 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
       '"MB5979","WNS CENTAURUS","123 MAIN STREET","MAHARASHTRA","MUMBAI","400001","SITE"',
       '"3628","SADHANA TOWERS","456 PARK AVENUE","KARNATAKA","BENGALURU","560001","WAREHOUSE"',
     ].join("\n");
-
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
+    link.setAttribute("href", URL.createObjectURL(blob));
     link.setAttribute("download", `sample_${activeTab}.csv`);
     link.style.visibility = "hidden";
     document.body.appendChild(link);
@@ -473,65 +660,159 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
     toast.success("Sample CSV downloaded");
   };
 
+  // ── Render helpers ────────────────────────────────────────────────────────
+  const dash = <span className="text-gray-400">—</span>;
+
+  const renderConsigneeRow = ({ item, originalIndex }, visIdx, page, pageSize) => {
+    const rowNum = (page - 1) * pageSize + visIdx + 1;
+    return (
+      <TableRow key={originalIndex} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+        <TableCell className="font-medium">{rowNum}</TableCell>
+        <TableCell className="font-mono text-sm">{item.siteId || dash}</TableCell>
+        <TableCell>{item.consignee || dash}</TableCell>
+        <TableCell className="max-w-xs truncate">{item.address || dash}</TableCell>
+        <TableCell>{item.state || dash}</TableCell>
+        <TableCell>{item.city || dash}</TableCell>
+        <TableCell>{item.postCode || dash}</TableCell>
+        <TableCell>{item.siteCategory || dash}</TableCell>
+        <TableCell className="text-right">
+          <div className="flex gap-2 justify-end">
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleEdit(item, originalIndex)}>
+              <Edit2 className="w-4 h-4 text-blue-600" />
+            </Button>
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleDelete(originalIndex)}>
+              <Trash2 className="w-4 h-4 text-red-600" />
+            </Button>
+          </div>
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  const renderConsignorRow = ({ item, originalIndex }, visIdx, page, pageSize) => {
+    const rowNum = (page - 1) * pageSize + visIdx + 1;
+    return (
+      <TableRow key={originalIndex} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+        <TableCell className="font-medium">{rowNum}</TableCell>
+        <TableCell className="font-mono text-sm">{item.siteId || dash}</TableCell>
+        <TableCell>{item.consignor || dash}</TableCell>
+        <TableCell className="max-w-xs truncate">{item.address || dash}</TableCell>
+        <TableCell>{item.state || dash}</TableCell>
+        <TableCell>{item.city || dash}</TableCell>
+        <TableCell>{item.postCode || dash}</TableCell>
+        <TableCell>{item.siteCategory || dash}</TableCell>
+        <TableCell className="text-right">
+          <div className="flex gap-2 justify-end">
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleEdit(item, originalIndex)}>
+              <Edit2 className="w-4 h-4 text-blue-600" />
+            </Button>
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleDelete(originalIndex)}>
+              <Trash2 className="w-4 h-4 text-red-600" />
+            </Button>
+          </div>
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  const renderMobileCard = ({ item, originalIndex }, visIdx, page, pageSize, nameField) => {
+    const rowNum = (page - 1) * pageSize + visIdx + 1;
+    return (
+      <div key={originalIndex}
+        className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-white dark:bg-gray-800">
+        <div className="flex items-start justify-between mb-2">
+          <div className="flex-1">
+            <div className="text-xs text-gray-500 dark:text-gray-400">#{rowNum}</div>
+            <div className="font-mono text-sm font-medium mt-1">{item.siteId || dash}</div>
+          </div>
+          <div className="flex gap-1">
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleEdit(item, originalIndex)}>
+              <Edit2 className="w-4 h-4 text-blue-600" />
+            </Button>
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdating}
+              onClick={() => handleDelete(originalIndex)}>
+              <Trash2 className="w-4 h-4 text-red-600" />
+            </Button>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <div className="text-sm font-medium">{item[nameField] || dash}</div>
+          <div className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
+            {item.address || "—"}
+          </div>
+          <div className="text-xs text-gray-500 dark:text-gray-400">
+            {[item.city, item.state, item.postCode, item.siteCategory].filter(Boolean).join(" · ")}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ── JSX ───────────────────────────────────────────────────────────────────
   return (
     <Card className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-3 sm:p-6 border border-gray-200 dark:border-gray-700">
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs
+        value={activeTab}
+        onValueChange={(tab) => {
+          setActiveTab(tab);
+          setConsigneeSearch("");
+          setConsignorSearch("");
+          setConsigneePage(1);
+          setConsignorPage(1);
+        }}
+        className="w-full"
+      >
+        {/* ── Top toolbar ── */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 mb-4">
           <TabsList className="grid w-full sm:w-[300px] grid-cols-2">
             <TabsTrigger value="consignees" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm">
               <Users className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Consignees</span>
               <span className="sm:hidden">To</span>
+              {consignees.length > 0 && (
+                <span className="ml-1 inline-flex items-center justify-center rounded-full bg-[#FFD249]/30 text-[#202020] dark:text-[#FFD249] text-[10px] font-bold px-1.5 min-w-[18px]">
+                  {consignees.length}
+                </span>
+              )}
             </TabsTrigger>
             <TabsTrigger value="consignors" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm">
               <Building className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Consignors</span>
               <span className="sm:hidden">From</span>
+              {consignors.length > 0 && (
+                <span className="ml-1 inline-flex items-center justify-center rounded-full bg-[#FFD249]/30 text-[#202020] dark:text-[#FFD249] text-[10px] font-bold px-1.5 min-w-[18px]">
+                  {consignors.length}
+                </span>
+              )}
             </TabsTrigger>
           </TabsList>
 
           <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={downloadSampleCSV}
-              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none"
-            >
+            <Button variant="outline" size="sm" onClick={downloadSampleCSV}
+              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none">
               <FileSpreadsheet className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden md:inline">Sample CSV</span>
               <span className="md:hidden">Sample</span>
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleExport}
-              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none"
-            >
+            <Button variant="outline" size="sm" onClick={handleExport}
+              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none">
               <Download className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Export</span>
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => fileInputRef.current?.click()}
-              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none"
-            >
+            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}
+              className="gap-1 sm:gap-2 text-xs sm:text-sm flex-1 sm:flex-none">
               <Upload className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden md:inline">Bulk Upload</span>
               <span className="md:hidden">Upload</span>
             </Button>
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept=".csv"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-            <Button
-              size="sm"
-              onClick={handleAddNew}
-              className="gap-1 sm:gap-2 bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020] text-xs sm:text-sm flex-1 sm:flex-none"
-            >
+            <input type="file" ref={fileInputRef} accept=".csv" onChange={handleFileUpload} className="hidden" />
+            <Button size="sm" onClick={handleAddNew}
+              className="gap-1 sm:gap-2 bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020] text-xs sm:text-sm flex-1 sm:flex-none">
               <Plus className="w-3 h-3 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Add New</span>
               <span className="sm:hidden">Add</span>
@@ -539,57 +820,28 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
           </div>
         </div>
 
-        <TabsContent value="consignees" className="mt-4">
-          {/* Mobile View - Cards */}
+        {/* ════════ CONSIGNEES TAB ════════ */}
+        <TabsContent value="consignees" className="mt-4 space-y-3">
+          <SearchBar
+            value={consigneeSearch}
+            onChange={(v) => { setConsigneeSearch(v); setConsigneePage(1); }}
+            placeholder="Search by site ID, name, city, state…"
+          />
+
+          {/* Mobile cards */}
           <div className="md:hidden space-y-3">
-            {consignees.length === 0 ? (
+            {pagedConsignees.length === 0 ? (
               <div className="text-center py-8 text-gray-500 border border-gray-200 dark:border-gray-700 rounded-lg">
-                No consignees added yet. Click "Add" to add one.
+                {consigneeSearch ? "No consignees match your search." : 'No consignees added yet. Click "Add" to add one.'}
               </div>
             ) : (
-              consignees.map((item, index) => (
-                <div
-                  key={index}
-                  className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-white dark:bg-gray-800"
-                >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1">
-                      <div className="text-xs text-gray-500 dark:text-gray-400">#{index + 1}</div>
-                      <div className="font-mono text-sm font-medium mt-1">{item.siteId}</div>
-                    </div>
-                    <div className="flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleEdit(item, index)}
-                        className="h-8 w-8 p-0"
-                        disabled={isUpdating}
-                      >
-                        <Edit2 className="w-4 h-4 text-blue-600" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDelete(index)}
-                        className="h-8 w-8 p-0"
-                        disabled={isUpdating}
-                      >
-                        <Trash2 className="w-4 h-4 text-red-600" />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-sm font-medium">{item.consignee}</div>
-                    <div className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-                      {item.address || "—"}
-                    </div>
-                  </div>
-                </div>
-              ))
+              pagedConsignees.map((entry, visIdx) =>
+                renderMobileCard(entry, visIdx, safeCeePage, consigneePageSize, "consignee")
+              )
             )}
           </div>
 
-          {/* Desktop View - Table */}
+          {/* Desktop table */}
           <div className="hidden md:block w-full rounded-lg border border-gray-200 dark:border-gray-700 overflow-x-auto">
             <Table className="w-full">
               <TableHeader>
@@ -606,108 +858,54 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {consignees.length === 0 ? (
+                {pagedConsignees.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-gray-500">
-                      No consignees added yet. Click "Add New" to add one.
+                    <TableCell colSpan={9} className="text-center py-8 text-gray-500">
+                      {consigneeSearch ? "No consignees match your search." : 'No consignees added yet. Click "Add New" to add one.'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  consignees.map((item, index) => (
-                    <TableRow key={index} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                      <TableCell className="font-medium">{index + 1}</TableCell>
-                      <TableCell className="font-mono text-sm">{item.siteId}</TableCell>
-                      <TableCell>{item.consignee}</TableCell>
-                      <TableCell className="max-w-xs truncate">
-                        {item.address || <span className="text-gray-400">—</span>}
-                      </TableCell>
-                      <TableCell>{item.state || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.city || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.postCode || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.siteCategory || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex gap-2 justify-end">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleEdit(item, index)}
-                            className="h-8 w-8 p-0"
-                            disabled={isUpdating}
-                          >
-                            <Edit2 className="w-4 h-4 text-blue-600" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDelete(index)}
-                            className="h-8 w-8 p-0"
-                            disabled={isUpdating}
-                          >
-                            <Trash2 className="w-4 h-4 text-red-600" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  pagedConsignees.map((entry, visIdx) =>
+                    renderConsigneeRow(entry, visIdx, safeCeePage, consigneePageSize)
+                  )
                 )}
               </TableBody>
             </Table>
           </div>
+
+          <PaginationBar
+            page={safeCeePage}
+            totalPages={consigneeTotalPages}
+            pageSize={consigneePageSize}
+            totalFiltered={filteredConsignees.length}
+            totalAll={consignees.length}
+            onPageChange={setConsigneePage}
+            onPageSizeChange={setConsigneePageSize}
+          />
         </TabsContent>
 
-        <TabsContent value="consignors" className="mt-4">
-          {/* Mobile View - Cards */}
+        {/* ════════ CONSIGNORS TAB ════════ */}
+        <TabsContent value="consignors" className="mt-4 space-y-3">
+          <SearchBar
+            value={consignorSearch}
+            onChange={(v) => { setConsignorSearch(v); setConsignorPage(1); }}
+            placeholder="Search by site ID, name, city, state…"
+          />
+
+          {/* Mobile cards */}
           <div className="md:hidden space-y-3">
-            {consignors.length === 0 ? (
+            {pagedConsignors.length === 0 ? (
               <div className="text-center py-8 text-gray-500 border border-gray-200 dark:border-gray-700 rounded-lg">
-                No consignors added yet. Click "Add" to add one.
+                {consignorSearch ? "No consignors match your search." : 'No consignors added yet. Click "Add" to add one.'}
               </div>
             ) : (
-              consignors.map((item, index) => (
-                <div
-                  key={index}
-                  className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-white dark:bg-gray-800"
-                >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1">
-                      <div className="text-xs text-gray-500 dark:text-gray-400">#{index + 1}</div>
-                      <div className="font-mono text-sm font-medium mt-1">
-                        {item.siteId || <span className="text-gray-400">—</span>}
-                      </div>
-                    </div>
-                    <div className="flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleEdit(item, index)}
-                        className="h-8 w-8 p-0"
-                        disabled={isUpdating}
-                      >
-                        <Edit2 className="w-4 h-4 text-blue-600" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDelete(index)}
-                        className="h-8 w-8 p-0"
-                        disabled={isUpdating}
-                      >
-                        <Trash2 className="w-4 h-4 text-red-600" />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-sm font-medium">{item.consignor}</div>
-                    <div className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-                      {item.address || "—"}
-                    </div>
-                  </div>
-                </div>
-              ))
+              pagedConsignors.map((entry, visIdx) =>
+                renderMobileCard(entry, visIdx, safeCeorPage, consignorPageSize, "consignor")
+              )
             )}
           </div>
 
-          {/* Desktop View - Table */}
+          {/* Desktop table */}
           <div className="hidden md:block w-full rounded-lg border border-gray-200 dark:border-gray-700 overflow-x-auto">
             <Table className="w-full">
               <TableHeader>
@@ -724,59 +922,34 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {consignors.length === 0 ? (
+                {pagedConsignors.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-gray-500">
-                      No consignors added yet. Click "Add New" to add one.
+                    <TableCell colSpan={9} className="text-center py-8 text-gray-500">
+                      {consignorSearch ? "No consignors match your search." : 'No consignors added yet. Click "Add New" to add one.'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  consignors.map((item, index) => (
-                    <TableRow key={index} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                      <TableCell className="font-medium">{index + 1}</TableCell>
-                      <TableCell className="font-mono text-sm">
-                        {item.siteId || <span className="text-gray-400">—</span>}
-                      </TableCell>
-                      <TableCell>{item.consignor}</TableCell>
-                      <TableCell className="max-w-xs truncate">
-                        {item.address || <span className="text-gray-400">—</span>}
-                      </TableCell>
-                      <TableCell>{item.state || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.city || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.postCode || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell>{item.siteCategory || <span className="text-gray-400">—</span>}</TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex gap-2 justify-end">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleEdit(item, index)}
-                            className="h-8 w-8 p-0"
-                            disabled={isUpdating}
-                          >
-                            <Edit2 className="w-4 h-4 text-blue-600" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDelete(index)}
-                            className="h-8 w-8 p-0"
-                            disabled={isUpdating}
-                          >
-                            <Trash2 className="w-4 h-4 text-red-600" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  pagedConsignors.map((entry, visIdx) =>
+                    renderConsignorRow(entry, visIdx, safeCeorPage, consignorPageSize)
+                  )
                 )}
               </TableBody>
             </Table>
           </div>
+
+          <PaginationBar
+            page={safeCeorPage}
+            totalPages={consignorTotalPages}
+            pageSize={consignorPageSize}
+            totalFiltered={filteredConsignors.length}
+            totalAll={consignors.length}
+            onPageChange={setConsignorPage}
+            onPageSizeChange={setConsignorPageSize}
+          />
         </TabsContent>
       </Tabs>
 
-      {/* Add Modal */}
+      {/* ── Add Modal ── */}
       <Dialog open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
@@ -789,114 +962,20 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
               {activeTab === "consignees" ? "consignee" : "consignor"}.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div>
-              <Label htmlFor="siteId">
-                Site ID {activeTab === "consignees" && <span className="text-red-500">*</span>}
-              </Label>
-              <Input
-                id="siteId"
-                placeholder="e.g., MB5979"
-                value={formData.siteId}
-                onChange={(e) => setFormData({ ...formData, siteId: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label htmlFor="name">
-                {activeTab === "consignees" ? "Consignee" : "Consignor"} Name{" "}
-                <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="name"
-                placeholder="e.g., WNS CENTAURUS"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label htmlFor="address">Address</Label>
-              <Input
-                id="address"
-                placeholder="e.g., 123 Main Street, City"
-                value={formData.address}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <Label htmlFor="state">State</Label>
-                <Input
-                  id="state"
-                  placeholder="e.g., MAHARASHTRA"
-                  value={formData.state}
-                  onChange={(e) =>
-                    setFormData({ ...formData, state: e.target.value.toUpperCase() })
-                  }
-                  className="mt-1.5"
-                />
-              </div>
-              <div>
-                <Label htmlFor="city">City</Label>
-                <Input
-                  id="city"
-                  placeholder="e.g., MUMBAI"
-                  value={formData.city}
-                  onChange={(e) =>
-                    setFormData({ ...formData, city: e.target.value.toUpperCase() })
-                  }
-                  className="mt-1.5"
-                />
-              </div>
-              <div>
-                <Label htmlFor="postCode">PostCode / Pincode</Label>
-                <Input
-                  id="postCode"
-                  placeholder="e.g., 400001"
-                  value={formData.postCode}
-                  onChange={(e) => setFormData({ ...formData, postCode: e.target.value })}
-                  className="mt-1.5"
-                />
-              </div>
-            </div>
-            <div>
-              <Label htmlFor="siteCategory">SITE / WAREHOUSE</Label>
-              <Input
-                id="siteCategory"
-                placeholder="e.g., SITE or WAREHOUSE"
-                value={formData.siteCategory}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    siteCategory: e.target.value.toUpperCase(),
-                  })
-                }
-                className="mt-1.5"
-              />
-            </div>
-          </div>
+          <FormFields activeTab={activeTab} formData={formData} setFormData={setFormData} />
           <DialogFooter>
-            <Button 
-              variant="outline" 
-              onClick={() => setIsAddModalOpen(false)}
-              disabled={isUpdating}
-            >
+            <Button variant="outline" onClick={() => setIsAddModalOpen(false)} disabled={isUpdating}>
               Cancel
             </Button>
-            <Button
-              onClick={handleSaveAdd}
-              disabled={isUpdating}
-              className="bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020]"
-            >
-              {isUpdating ? "Adding..." : "Add"}
+            <Button onClick={handleSaveAdd} disabled={isUpdating}
+              className="bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020]">
+              {isUpdating ? "Adding…" : "Add"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Edit Modal */}
+      {/* ── Edit Modal ── */}
       <Dialog open={isEditModalOpen} onOpenChange={setIsEditModalOpen}>
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
@@ -904,120 +983,22 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
               <Edit2 className="w-5 h-5 text-blue-600" />
               Edit {activeTab === "consignees" ? "Consignee" : "Consignor"}
             </DialogTitle>
-            <DialogDescription>
-              Update the details below.
-            </DialogDescription>
+            <DialogDescription>Update the details below.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div>
-              <Label htmlFor="edit-siteId">
-                Site ID {activeTab === "consignees" && <span className="text-red-500">*</span>}
-              </Label>
-              <Input
-                id="edit-siteId"
-                placeholder="e.g., MB5979"
-                value={formData.siteId}
-                onChange={(e) => setFormData({ ...formData, siteId: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label htmlFor="edit-name">
-                {activeTab === "consignees" ? "Consignee" : "Consignor"} Name{" "}
-                <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="edit-name"
-                placeholder="e.g., WNS CENTAURUS"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label htmlFor="edit-address">Address</Label>
-              <Input
-                id="edit-address"
-                placeholder="e.g., 123 Main Street, City"
-                value={formData.address}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                className="mt-1.5"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <Label htmlFor="edit-state">State</Label>
-                <Input
-                  id="edit-state"
-                  placeholder="e.g., MAHARASHTRA"
-                  value={formData.state}
-                  onChange={(e) =>
-                    setFormData({ ...formData, state: e.target.value.toUpperCase() })
-                  }
-                  className="mt-1.5"
-                />
-              </div>
-              <div>
-                <Label htmlFor="edit-city">City</Label>
-                <Input
-                  id="edit-city"
-                  placeholder="e.g., MUMBAI"
-                  value={formData.city}
-                  onChange={(e) =>
-                    setFormData({ ...formData, city: e.target.value.toUpperCase() })
-                  }
-                  className="mt-1.5"
-                />
-              </div>
-              <div>
-                <Label htmlFor="edit-postCode">PostCode / Pincode</Label>
-                <Input
-                  id="edit-postCode"
-                  placeholder="e.g., 400001"
-                  value={formData.postCode}
-                  onChange={(e) =>
-                    setFormData({ ...formData, postCode: e.target.value })
-                  }
-                  className="mt-1.5"
-                />
-              </div>
-            </div>
-            <div>
-              <Label htmlFor="edit-siteCategory">SITE / WAREHOUSE</Label>
-              <Input
-                id="edit-siteCategory"
-                placeholder="e.g., SITE or WAREHOUSE"
-                value={formData.siteCategory}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    siteCategory: e.target.value.toUpperCase(),
-                  })
-                }
-                className="mt-1.5"
-              />
-            </div>
-          </div>
+          <FormFields activeTab={activeTab} formData={formData} setFormData={setFormData} />
           <DialogFooter>
-            <Button 
-              variant="outline" 
-              onClick={() => setIsEditModalOpen(false)}
-              disabled={isUpdating}
-            >
+            <Button variant="outline" onClick={() => setIsEditModalOpen(false)} disabled={isUpdating}>
               Cancel
             </Button>
-            <Button
-              onClick={handleSaveEdit}
-              disabled={isUpdating}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-            >
-              {isUpdating ? "Saving..." : "Save Changes"}
+            <Button onClick={handleSaveEdit} disabled={isUpdating}
+              className="bg-blue-600 hover:bg-blue-700 text-white">
+              {isUpdating ? "Saving…" : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Bulk Upload Preview Modal */}
+      {/* ── Bulk Upload Preview Modal ── */}
       <Dialog open={isBulkUploadModalOpen} onOpenChange={setIsBulkUploadModalOpen}>
         <DialogContent className="w-[95vw] max-w-[700px] max-h-[85vh] sm:max-h-[80vh]">
           <DialogHeader>
@@ -1030,28 +1011,20 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-[50vh] sm:max-h-[400px] overflow-auto">
-            {/* Mobile View - Cards */}
+            {/* Mobile */}
             <div className="md:hidden space-y-2">
               {csvData.map((item, index) => (
-                <div
-                  key={index}
-                  className="border border-gray-200 dark:border-gray-700 rounded-lg p-2 text-xs"
-                >
+                <div key={index} className="border border-gray-200 dark:border-gray-700 rounded-lg p-2 text-xs">
                   <div className="font-medium mb-1">#{index + 1} - {item.siteId}</div>
                   <div className="font-medium">{item.name}</div>
-                  <div className="text-gray-600 dark:text-gray-400 line-clamp-1">
-                    {item.address}
-                  </div>
+                  <div className="text-gray-600 dark:text-gray-400 line-clamp-1">{item.address}</div>
                   <div className="text-gray-500 dark:text-gray-400">
-                    {[item.state, item.city, item.postCode, item.siteCategory]
-                      .filter(Boolean)
-                      .join(" • ")}
+                    {[item.state, item.city, item.postCode, item.siteCategory].filter(Boolean).join(" · ")}
                   </div>
                 </div>
               ))}
             </div>
-            
-            {/* Desktop View - Table */}
+            {/* Desktop */}
             <div className="hidden md:block">
               <Table>
                 <TableHeader>
@@ -1084,27 +1057,18 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
             </div>
           </div>
           <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
+            <Button variant="outline" className="w-full sm:w-auto"
               onClick={() => {
                 setIsBulkUploadModalOpen(false);
                 setCsvData([]);
-                if (fileInputRef.current) {
-                  fileInputRef.current.value = "";
-                }
-              }}
-              className="w-full sm:w-auto"
-            >
+                if (fileInputRef.current) fileInputRef.current.value = "";
+              }}>
               Cancel
             </Button>
-            <Button
-              onClick={handleBulkUpload}
+            <Button onClick={handleBulkUpload}
               disabled={isUploadingConsignees || isUploadingConsignors}
-              className="bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020] w-full sm:w-auto"
-            >
-              {isUploadingConsignees || isUploadingConsignors
-                ? "Uploading..."
-                : `Upload ${csvData.length} Record(s)`}
+              className="bg-[#FFD249] hover:bg-[#FFD249]/80 text-[#202020] w-full sm:w-auto">
+              {isUploadingConsignees || isUploadingConsignors ? "Uploading…" : `Upload ${csvData.length} Record(s)`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1114,4 +1078,3 @@ const ConsigneeConsignorManager = ({ customerId, consignees = [], consignors = [
 };
 
 export default ConsigneeConsignorManager;
-
