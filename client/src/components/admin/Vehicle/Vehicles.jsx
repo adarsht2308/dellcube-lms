@@ -293,6 +293,26 @@ const Vehicles = () => {
     return Array.from({ length: end - start + 1 }, (_, i) => start + i);
   };
 
+  const getVehicleCompanies = (veh) => {
+  const companies = veh.companyBranchAssignments?.length
+    ? veh.companyBranchAssignments
+        .map((assignment) => assignment.company?.name)
+        .filter(Boolean)
+    : [veh.company?.name];
+
+  return [...new Set(companies.filter(Boolean))];
+};
+
+const getVehicleBranches = (veh) => {
+  const branches = veh.companyBranchAssignments?.length
+    ? veh.companyBranchAssignments
+        .map((assignment) => assignment.branch?.name?.trim())
+        .filter(Boolean)
+    : [veh.branch?.name?.trim()];
+
+  return [...new Set(branches.filter(Boolean))];
+};
+  
   const renderStatusBadge = (status) => {
     switch (status) {
       case "active":
@@ -806,25 +826,38 @@ const Vehicles = () => {
                             )}
                         </div>
                       </td>
-                      <td className="p-3 text-[#202020] dark:text-[#FFD249]">
-                        {veh.ownerType === "Vendor" && veh.vendor ? (
-                          <div className="flex flex-col">
-                            <span className="text-xs text-purple-600 dark:text-purple-400 font-medium">
-                              {veh.vendor.name}
-                            </span>
-                            <span className="text-xs text-gray-500">
-                              {veh.company?.name || "N/A"}
-                            </span>
-                          </div>
-                        ) : (
-                          veh.company?.name || <span className="text-gray-400">N/A</span>
-                        )}
-                      </td>
-                      <td className="p-3 text-[#202020] dark:text-[#FFD249]">
-                        {veh.branch?.name || (
-                          <span className="text-gray-400">N/A</span>
-                        )}
-                      </td>
+                  <td className="p-3 text-[#202020] dark:text-[#FFD249]">
+  {veh.ownerType === "Vendor" && veh.vendor && (
+    <div className="text-xs text-purple-600 dark:text-purple-400 font-medium mb-1">
+      {veh.vendor.name}
+    </div>
+  )}
+
+  <div className="flex flex-col items-center gap-1">
+    {getVehicleCompanies(veh).length > 0 ? (
+      getVehicleCompanies(veh).map((company, index) => (
+        <span key={index}>
+          {company}
+        </span>
+      ))
+    ) : (
+      <span className="text-gray-400">N/A</span>
+    )}
+  </div>
+</td>
+<td className="p-3 text-[#202020] dark:text-[#FFD249]">
+  <div className="flex flex-col items-center gap-1">
+    {getVehicleBranches(veh).length > 0 ? (
+      getVehicleBranches(veh).map((branch, index) => (
+        <span key={index}>
+          {branch}
+        </span>
+      ))
+    ) : (
+      <span className="text-gray-400">N/A</span>
+    )}
+  </div>
+</td>
                       <td className="p-3 text-center">
                         <span
                           className={`px-2 py-1 rounded-full text-xs font-semibold text-center ${renderStatusBadge(
