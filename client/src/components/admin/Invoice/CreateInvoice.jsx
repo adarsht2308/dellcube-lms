@@ -661,18 +661,41 @@ const CreateInvoice = () => {
     useGetAllDriversQuery({ page: 1, limit: 1000 });
   const { data: goodsData } = useGetAllGoodsQuery({ page: 1, limit: 1000 });
 
-  const { data: vehicleData, refetch: refetchVehicles } =
-    useGetAllVehiclesQuery(
-      {
-        page: 1,
-        limit: 1000,
-        companyId: finalCompanyIdForQuery,
-        branchId: finalBranchIdForQuery,
-      },
-      {
-        skip: !finalCompanyIdForQuery || !finalBranchIdForQuery,
-      }
+const { data: vehicleData, refetch: refetchVehicles } =
+  useGetAllVehiclesQuery({
+    page: 1,
+    limit: 1000,
+    companyId: finalCompanyIdForQuery,
+    branchId: finalBranchIdForQuery,
+  }, {
+    skip: !finalCompanyIdForQuery || !finalBranchIdForQuery,
+  });
+  const availableVehicles = React.useMemo(() => {
+  const vehicles = vehicleData?.vehicles || [];
+
+  return vehicles.filter((vehicle) => {
+    const assignments = vehicle.companyBranchAssignments || [];
+
+    if (assignments.length > 0) {
+      return assignments.some(
+        (assignment) =>
+          String(assignment.company?._id || assignment.company) ===
+            String(finalCompanyIdForQuery) &&
+          String(assignment.branch?._id || assignment.branch) ===
+            String(finalBranchIdForQuery)
+      );
+    }
+
+    // Backward compatibility for older vehicles
+    return (
+      String(vehicle.company?._id || vehicle.company) ===
+        String(finalCompanyIdForQuery) &&
+      String(vehicle.branch?._id || vehicle.branch) ===
+        String(finalBranchIdForQuery)
     );
+  });
+}, [vehicleData?.vehicles, finalCompanyIdForQuery, finalBranchIdForQuery]);
+  
 
   const { data: vendorData, refetch: refetchVendors } = useGetAllVendorsQuery(
     {
@@ -1267,25 +1290,23 @@ const CreateInvoice = () => {
   };
 
   // Add effect to auto-select driver when Dellcube vehicle is selected
-  useEffect(() => {
-    if (
-      vehicleType === "Dellcube" &&
-      selectedVehicle &&
-      vehicleData?.vehicles?.length
-    ) {
-      const foundVehicle = vehicleData.vehicles.find(
-        (v) => v._id === selectedVehicle
-      );
-      if (
-        foundVehicle &&
-        foundVehicle.currentDriver &&
-        foundVehicle.currentDriver._id
-      ) {
-        setSelectedDriver(foundVehicle.currentDriver._id);
-      }
+// Auto-select driver when Dellcube vehicle is selected
+useEffect(() => {
+  if (
+    vehicleType === "Dellcube" &&
+    selectedVehicle &&
+    availableVehicles.length
+  ) {
+    const foundVehicle = availableVehicles.find(
+      (v) => v._id === selectedVehicle
+    );
+
+    if (foundVehicle?.currentDriver?._id) {
+      setSelectedDriver(foundVehicle.currentDriver._id);
     }
-    // Do not auto-clear driver if vehicle changes, to allow manual override
-  }, [selectedVehicle, vehicleType, vehicleData]);
+  }
+  // Do not auto-clear driver if vehicle changes, to allow manual override
+}, [selectedVehicle, vehicleType, availableVehicles]);
 
   useEffect(() => {
     if (searchedVehicle) {
@@ -1307,24 +1328,26 @@ const CreateInvoice = () => {
   }, [searchedVehicle]);
 
   // Add effect to set vehicleSize when Dellcube vehicle is selected
-  useEffect(() => {
-    if (
-      vehicleType === "Dellcube" &&
-      selectedVehicle &&
-      vehicleData?.vehicles?.length
-    ) {
-      const foundVehicle = vehicleData.vehicles.find(
-        (v) => v._id === selectedVehicle
-      );
-      if (foundVehicle && foundVehicle.type) {
-        setVehicleSize(foundVehicle.type);
-      } else {
-        setVehicleSize("");
-      }
+  // Set vehicle size when Dellcube vehicle is selected
+useEffect(() => {
+  if (
+    vehicleType === "Dellcube" &&
+    selectedVehicle &&
+    availableVehicles.length
+  ) {
+    const foundVehicle = availableVehicles.find(
+      (v) => v._id === selectedVehicle
+    );
+
+    if (foundVehicle?.type) {
+      setVehicleSize(foundVehicle.type);
     } else {
       setVehicleSize("");
     }
-  }, [selectedVehicle, vehicleType, vehicleData]);
+  } else {
+    setVehicleSize("");
+  }
+}, [selectedVehicle, vehicleType, availableVehicles]);
 
   // Effect to update consignor/consignee lists when customer changes
   useEffect(() => {
