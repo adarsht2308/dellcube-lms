@@ -735,10 +735,22 @@ export const searchVehicles = async (req, res) => {
     const sanitizedSearchTerm = vehicleNumber.replace(/\s+/g, "").toUpperCase();
 
     // Fetch all vehicles and vendors for the company and branch
-    const allDellcubeVehicles = await Vehicle.find({
+  const allDellcubeVehicles = await Vehicle.find({
+  $or: [
+    {
       company: companyId,
       branch: branchId,
-    }).populate("currentDriver", "name mobile");
+    },
+    {
+      companyBranchAssignments: {
+        $elemMatch: {
+          company: companyId,
+          branch: branchId,
+        },
+      },
+    },
+  ],
+}).populate("currentDriver", "name mobile");
     const allVendors = await User.find({
       company: companyId,
       branch: branchId,
