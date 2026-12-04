@@ -670,29 +670,28 @@ const { data: vehicleData, refetch: refetchVehicles } =
   }, {
     skip: !finalCompanyIdForQuery || !finalBranchIdForQuery,
   });
+
   const availableVehicles = React.useMemo(() => {
   const vehicles = vehicleData?.vehicles || [];
 
   return vehicles.filter((vehicle) => {
     const assignments = vehicle.companyBranchAssignments || [];
 
-    if (assignments.length > 0) {
-      return assignments.some(
-        (assignment) =>
-          String(assignment.company?._id || assignment.company) ===
-            String(finalCompanyIdForQuery) &&
-          String(assignment.branch?._id || assignment.branch) ===
-            String(finalBranchIdForQuery)
-      );
-    }
+    const matchesAssignment = assignments.some(
+      (assignment) =>
+        String(assignment.company?._id || assignment.company) ===
+          String(finalCompanyIdForQuery) &&
+        String(assignment.branch?._id || assignment.branch) ===
+          String(finalBranchIdForQuery)
+    );
 
-    // Backward compatibility for older vehicles
-    return (
+    const matchesPrimaryCompanyBranch =
       String(vehicle.company?._id || vehicle.company) ===
         String(finalCompanyIdForQuery) &&
       String(vehicle.branch?._id || vehicle.branch) ===
-        String(finalBranchIdForQuery)
-    );
+        String(finalBranchIdForQuery);
+
+    return matchesAssignment || matchesPrimaryCompanyBranch;
   });
 }, [vehicleData?.vehicles, finalCompanyIdForQuery, finalBranchIdForQuery]);
   
